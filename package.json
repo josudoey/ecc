@@ -5,7 +5,11 @@
   "main": "index.js",
   "scripts": {
     "test": "jest ---collect-coverage",
-    "dev:test": "nodemon --ext js --exec 'jest $@'"
+    "dev:test": "nodemon --ext js --exec 'jest $@'",
+    "lint": "eslint secp256k1 __tests__",
+    "proof:build": "cd lean && lake build",
+    "proof:vectors": "cd lean && lake --quiet exe export-vectors > ../__tests__/fixtures/lean-vectors.json",
+    "proof:check": "cd lean && lake build && lake --quiet exe export-vectors | diff -u ../__tests__/fixtures/lean-vectors.json -"
   },
   "repository": {
     "type": "git",

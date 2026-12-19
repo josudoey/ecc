@@ -79,42 +79,71 @@ class PrivateKey {
     return Buffer.from(this.publicKey.toBuffer(false), 'hex')
   }
 
+  /**
+   * Computes the ECDH shared x-coordinate `(secret * otherPublicKey).x`.
+   * Symmetry `a * (b * G) = b * (a * G)` verified in `lean/Secp256k1/Crypto.lean`
+   * (`CurveGroup.ecdh_shared_secret_eq`); `PublicKey.from` enforces `OnCurve` to prevent
+   * invalid-curve attacks.
+   */
   ecdhSecret (otherPublicKey) {
-    const otherKey = PublicKey.from(otherPublicKey.toString('hex'), 'hex')
-    const secret = otherKey.mul(this.secret).x
-    return secret.toString('hex', 64)
+    const hex = Buffer.isBuffer(otherPublicKey) ? otherPublicKey.toString('hex') : String(otherPublicKey)
+    const otherKey = PublicKey.from(hex)
+    const sharedPoint = otherKey.mul(this.secret)
+    if (sharedPoint.isInfinity()) {
+      throw new Error('invalid ECDH shared point at infinity')
+    }
+    return sharedPoint.x.toString('hex', 64)
   }
 
-  sign (msgHash) {
-    const z = new BN(msgHash, 'hex').toRed(redN)
-    const k = new BN(crypto.randomBytes(32).toString('hex'), 'hex').toRed(redN)
-    // def k = random n
-    // def P = eG
-    // def kG = uG + vP
-    // =>  kG = uG + zeG
+  /**
+   * ECDSA signature generation: `s = (r * e + z) * k^-1 (mod N)`.
+   * Verified in `lean/Secp256k1/Crypto.lean` (`ecdsa_sign_verify_correct`, `ecdsa_recover_correct`).
+   * Enforces Lean preconditions `k != 0`, `r != 0`, `s != 0` (re-sampling random `k` if needed).
+   */
+  sign (msgHash, options) {
+    const eRaw = this.secret.umod(N)
+    if (eRaw.isZero()) {
+      throw new Error('invalid zero private key')
+    }
+    const e = eRaw.toRed(redN)
+    const z = new BN(msgHash, 'hex').umod(N).toRed(redN)
+    const fixedK = options && options.k
 
-    // def r = kG.x
-    // def u = z/s
-    // def v = r/s
+    while (true) {
+      const kRaw = fixedK
+        ? new BN(fixedK, 'hex').umod(N)
+        : new BN(crypto.randomBytes(32).toString('hex'), 'hex').umod(N)
+      if (kRaw.isZero()) {
+        if (fixedK) throw new Error('invalid zero nonce k')
+        continue
+      }
 
-    //     kG = uG + vP
-    // =>  kG = (z/s)G + (r/s)P
-    // => skG = zG + rP
-    // =>  sG = (z/k)G + (r/k)P
-    // =>  sG = (z/k)G + (r/k)P
-    // =>  sG = (z/k)G + (r/k)eG
-    // =>  sG = (z/k)G + (re/k)G
-    // =>  sG = ((z+re)/k)G
-    // s = (z+re) / k
+      const k = kRaw.toRed(redN)
+      const kG = G(kRaw)
+      if (kG.isInfinity()) {
+        if (fixedK) throw new Error('nonce produced point at infinity')
+        continue
+      }
 
-    const kG = G(k)
-    const r = new BN(kG.x).toRed(redN)
-    const s = r.redMul(this.secret.toRed(redN)).redAdd(z).redMul(k.redInvm())
-    const recoveryParam = (kG.y.isOdd()) ? 1 : 0
-    return {
-      r: r.toString('hex', 64),
-      s: s.toString('hex', 64),
-      recoveryParam: recoveryParam
+      const rRaw = kG.x.umod(N)
+      if (rRaw.isZero()) {
+        if (fixedK) throw new Error('invalid zero r')
+        continue
+      }
+
+      const r = rRaw.toRed(redN)
+      const s = r.redMul(e).redAdd(z).redMul(k.redInvm())
+      if (s.fromRed().isZero()) {
+        if (fixedK) throw new Error('invalid zero s')
+        continue
+      }
+
+      const recoveryParam = (kG.y.isOdd() ? 1 : 0) | (kG.x.gte(N) ? 2 : 0)
+      return {
+        r: r.toString('hex', 64),
+        s: s.toString('hex', 64),
+        recoveryParam: recoveryParam
+      }
     }
   }
 }

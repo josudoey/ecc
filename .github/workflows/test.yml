@@ -4,14 +4,12 @@ on:
   push:
     branches:
       - master
+  pull_request:
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    name: test
-    # see https://docs.github.com/en/actions/security-guides/automatic-token-authentication#using-the-github_token-in-a-workflow
-    # see https://docs.github.com/en/actions/security-guides/automatic-token-authentication#permissions-for-the-github_token
-    # see https://github.com/actions/setup-node/blob/main/docs/advanced-usage.md#check-latest-version
+    name: js-test-and-lint
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -21,5 +19,18 @@ jobs:
         with:
           node-version: 18
           cache: 'pnpm'
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
       - run: pnpm run test
+
+  lean-proofs:
+    runs-on: ubuntu-latest
+    name: lean-formal-proofs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          project: lean
+          test: false
+      - name: Verify differential test vectors match Lean executable model
+        run: cd lean && lake --quiet exe export-vectors | diff -u ../__tests__/fixtures/lean-vectors.json -

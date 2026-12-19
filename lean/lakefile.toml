@@ -1,0 +1,10 @@
+name = "secp256k1_proofs"
+version = "0.1.0"
+defaultTargets = ["Secp256k1", "export-vectors"]
+
+[[lean_lib]]
+name = "Secp256k1"
+
+[[lean_exe]]
+name = "export-vectors"
+root = "ExportVectors"
